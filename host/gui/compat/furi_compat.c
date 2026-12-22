@@ -17,6 +17,10 @@ void* host_furi_malloc(size_t size) {
     return memory;
 }
 
+void __furi_crash_implementation(void) {
+    abort();
+}
+
 FuriMutex* furi_mutex_alloc(FuriMutexType type) {
     FuriMutex* mutex = malloc(sizeof(*mutex));
     pthread_mutexattr_t attributes;

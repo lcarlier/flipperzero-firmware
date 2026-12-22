@@ -3,6 +3,12 @@
 #include <stdlib.h>
 
 #include "compat/furi.h"
+#include "compat/furi_hal.h"
+
+#include <power/power_service/power.h>
+#include <storage/storage.h>
+
+void host_desktop_services_init(void);
 
 typedef struct {
     FuriMutex* mutex;
@@ -99,7 +105,58 @@ static void* free_timer(void* context) {
     return NULL;
 }
 
+static int32_t unused_thread_callback(void* context) {
+    (void)context;
+    return 0;
+}
+
 int main(void) {
+    FuriSemaphore* semaphore = furi_semaphore_alloc(1, 0);
+    furi_check(furi_semaphore_get_count(semaphore) == 0);
+    furi_check(furi_semaphore_get_space(semaphore) == 1);
+    furi_check(furi_semaphore_acquire(semaphore, 0) == FuriStatusErrorResource);
+    furi_check(furi_semaphore_release(semaphore) == FuriStatusOk);
+    furi_check(furi_semaphore_release(semaphore) == FuriStatusErrorResource);
+    furi_check(furi_semaphore_acquire(semaphore, 0) == FuriStatusOk);
+    furi_semaphore_free(semaphore);
+
+    FuriThread* configured_thread = furi_thread_alloc();
+    furi_check(furi_thread_get_state(configured_thread) == FuriThreadStateStopped);
+    furi_thread_set_name(configured_thread, "adapter-test");
+    furi_thread_set_stack_size(configured_thread, 4096);
+    furi_thread_set_callback(configured_thread, unused_thread_callback);
+    furi_thread_start(configured_thread);
+    furi_thread_join(configured_thread);
+    furi_check(furi_thread_get_state(configured_thread) == FuriThreadStateStopped);
+    furi_thread_free(configured_thread);
+
+    uint8_t total_keys = UINT8_MAX;
+    uint8_t valid_keys = UINT8_MAX;
+    furi_check(furi_hal_crypto_enclave_verify(&total_keys, &valid_keys));
+    furi_check(total_keys == 0 && valid_keys == 0);
+    furi_check(furi_hal_rtc_get_boot_mode() == FuriHalRtcBootModeNormal);
+    furi_check(!furi_hal_rtc_is_flag_set(FuriHalRtcFlagLock));
+
+    host_desktop_services_init();
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    furi_check(storage_sd_status(storage) == FSE_NOT_READY);
+    furi_check(!storage_file_exists(storage, "/int/host-test"));
+    File* absent_file = storage_file_alloc(storage);
+    furi_check(storage_file_get_error(absent_file) == FSE_NOT_READY);
+    furi_check(!storage_file_open(absent_file, "/int/host-test", FSAM_READ, FSOM_OPEN_EXISTING));
+    furi_check(storage_file_get_error(absent_file) == FSE_NOT_READY);
+    furi_check(storage_file_write(absent_file, "x", 1) == 0);
+    furi_check(storage_file_get_error(absent_file) == FSE_NOT_READY);
+    storage_file_free(absent_file);
+    furi_record_close(RECORD_STORAGE);
+    Power* power = furi_record_open(RECORD_POWER);
+    furi_check(power_is_battery_healthy(power));
+    furi_check(power_get_pubsub(power));
+    power_enable_otg(power, true);
+    furi_check(power_is_otg_enabled(power));
+    power_enable_otg(power, false);
+    furi_record_close(RECORD_POWER);
+
     unsigned char* memory = malloc(16);
     for(size_t i = 0; i < 16; ++i) furi_check(memory[i] == 0);
     free(memory);

@@ -1,4 +1,4 @@
-#include "host_backend.h"
+#include "host_backend_i.h"
 
 #include <furi.h>
 #include <gui/gui.h>
@@ -61,7 +61,7 @@ static void check_orientations(void) {
 }
 
 int main(void) {
-    HostGui* host = host_gui_start(HostApplicationViewDispatcher);
+    HostGui* host = host_gui_start_local(HostApplicationViewDispatcher);
     FuriPubSub* input = furi_record_open(RECORD_INPUT_EVENTS);
     Capture capture = {0};
     FuriPubSubSubscription* subscription = furi_pubsub_subscribe(input, capture_event, &capture);

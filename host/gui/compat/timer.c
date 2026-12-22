@@ -92,3 +92,12 @@ uint32_t furi_timer_is_running(FuriTimer* timer) {
     host_sync_unlock();
     return running;
 }
+
+uint32_t furi_timer_get_expire_time(FuriTimer* timer) {
+    furi_check(timer);
+    host_sync_lock();
+    uint32_t deadline = (uint32_t)(
+        (uint64_t)timer->deadline.tv_sec * 1000 + timer->deadline.tv_nsec / 1000000);
+    host_sync_unlock();
+    return deadline;
+}

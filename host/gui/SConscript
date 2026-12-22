@@ -22,6 +22,17 @@ if sanitizer:
 
 assetsenv = coreenv.Clone(tools=["fbt_assets"])
 assets = assetsenv.CompileIcons(Dir("#/build/host/gui/assets"), Dir("#/assets/icons"))
+dolphin_internal = assetsenv.DolphinSymBuilder(
+    Dir("#/build/host/gui/assets"),
+    Dir("#/assets/dolphin"),
+    DOLPHIN_RES_TYPE="internal",
+)
+dolphin_blocking = assetsenv.DolphinSymBuilder(
+    Dir("#/build/host/gui/assets"),
+    Dir("#/assets/dolphin"),
+    DOLPHIN_RES_TYPE="blocking",
+)
+desktop_assets = dolphin_internal + dolphin_blocking
 
 def menu_registry(buildset):
     lines = ['#include <applications.h>', '#include <assets_icons.h>']
@@ -50,6 +61,27 @@ registry = env.Command(
     write_registry,
 )
 
+def adapt_bubble_frame_copy(target, source, env):
+    with open(str(source[0]), encoding="utf-8") as input_file:
+        text = input_file.read()
+    original = "memcpy((void*)icon_clone->frames[0], icon_orig->frames[0], max_bitmap_size);"
+    replacement = """const uint8_t* frame = icon_orig->frames[0];
+    size_t bitmap_size = frame[0] ? 4u + frame[2] + ((size_t)frame[3] << 8) : max_bitmap_size;
+    furi_check(bitmap_size <= max_bitmap_size);
+    memcpy((void*)icon_clone->frames[0], frame, bitmap_size);"""
+    if text.count(original) != 1:
+        raise UserError("Unable to adapt desktop bubble frame copy")
+    with open(str(target[0]), "w", encoding="utf-8") as output:
+        output.write(text.replace(original, replacement))
+
+# The firmware copy assumes each compressed frame occupies the maximum
+# uncompressed size; generated host arrays have their actual encoded length.
+bubble_view = env.Command(
+    "#/build/host/gui/bubble_animation_view_host.c",
+    "#/applications/services/desktop/animations/views/bubble_animation_view.c",
+    adapt_bubble_frame_copy,
+)
+
 firmware_env = env.Clone(
     CFLAGS=[
         "-std=gnu2x",
@@ -64,10 +96,13 @@ firmware_env = env.Clone(
     CPPPATH=[
         "#/host/gui/compat",
         "#/applications/services",
+        "#/applications/services/desktop/animations/views",
         "#/furi",
         "#/lib",
+        "#/lib/toolbox",
         "#/lib/mlib",
         "#/lib/u8g2",
+        "#/targets/furi_hal_include",
         "#/build/host/gui/assets",
         "#",
     ],
@@ -78,6 +113,10 @@ firmware_sources = [
     "#/host/gui/compat/queue_event.c",
     "#/host/gui/compat/thread.c",
     "#/host/gui/compat/services.c",
+    "#/host/gui/compat/semaphore.c",
+    "#/host/gui/compat/desktop_services.c",
+    "#/host/gui/compat/hal.c",
+    "#/host/gui/compat/crypto_verify_simulation.c",
     "#/host/gui/compat/timer.c",
     "#/host/gui/compat/input.c",
     "#/host/gui/host_backend.c",
@@ -91,6 +130,7 @@ firmware_sources = [
     "#/applications/services/gui/view_port.c",
     "#/applications/services/gui/view.c",
     "#/applications/services/gui/view_dispatcher.c",
+    "#/applications/services/gui/view_stack.c",
     "#/applications/services/gui/scene_manager.c",
     "#/applications/services/gui/elements.c",
     "#/applications/services/gui/modules/widget.c",
@@ -100,18 +140,54 @@ firmware_sources = [
     "#/applications/services/gui/modules/number_input.c",
     "#/applications/services/gui/modules/text_input.c",
     "#/applications/services/gui/modules/dialog_ex.c",
+    "#/applications/services/gui/modules/popup.c",
+    "#/applications/services/desktop/desktop.c",
+    "#/applications/services/desktop/desktop_settings.c",
+    "#/applications/services/desktop/animations/animation_manager.c",
+    "#/applications/services/desktop/animations/animation_storage.c",
+    "#/applications/services/desktop/animations/views/one_shot_animation_view.c",
+    "#/applications/services/desktop/helpers/pin_code.c",
+    "#/applications/services/desktop/helpers/slideshow.c",
+    "#/applications/services/desktop/views/desktop_view_debug.c",
+    "#/applications/services/desktop/views/desktop_view_locked.c",
+    "#/applications/services/desktop/views/desktop_view_lock_menu.c",
+    "#/applications/services/desktop/views/desktop_view_main.c",
+    "#/applications/services/desktop/views/desktop_view_pin_input.c",
+    "#/applications/services/desktop/views/desktop_view_pin_timeout.c",
+    "#/applications/services/desktop/views/desktop_view_slideshow.c",
+    "#/applications/services/desktop/scenes/desktop_scene.c",
+    "#/applications/services/desktop/scenes/desktop_scene_debug.c",
+    "#/applications/services/desktop/scenes/desktop_scene_fault.c",
+    "#/applications/services/desktop/scenes/desktop_scene_hw_mismatch.c",
+    "#/applications/services/desktop/scenes/desktop_scene_locked.c",
+    "#/applications/services/desktop/scenes/desktop_scene_lock_menu.c",
+    "#/applications/services/desktop/scenes/desktop_scene_main.c",
+    "#/applications/services/desktop/scenes/desktop_scene_pin_input.c",
+    "#/applications/services/desktop/scenes/desktop_scene_pin_timeout.c",
+    "#/applications/services/desktop/scenes/desktop_scene_secure_enclave.c",
+    "#/applications/services/desktop/scenes/desktop_scene_slideshow.c",
+    "#/applications/services/notification/notification_messages.c",
+    "#/applications/services/notification/notification_messages_notes.c",
     "#/applications/examples/example_view_dispatcher/example_view_dispatcher.c",
     "#/applications/examples/example_number_input/example_number_input.c",
     "#/furi/core/string.c",
     "#/lib/toolbox/strint.c",
     "#/lib/toolbox/compress.c",
+    "#/lib/toolbox/saved_struct.c",
+    "#/lib/toolbox/stream/stream.c",
+    "#/lib/toolbox/stream/file_stream.c",
+    "#/lib/toolbox/hex.c",
+    "#/lib/flipper_format/flipper_format.c",
+    "#/lib/flipper_format/flipper_format_stream.c",
     "#/lib/heatshrink/heatshrink_decoder.c",
     "#/lib/heatshrink/heatshrink_encoder.c",
 ]
 firmware_sources += registry
+firmware_sources += bubble_view
 firmware_sources += list(Glob("#/applications/services/gui/modules/widget_elements/*.c"))
 firmware_sources += list(Glob("#/applications/examples/example_number_input/scenes/*.c"))
 firmware_sources += [asset for asset in assets if asset.name.endswith(".c")]
+firmware_sources += [asset for asset in desktop_assets if asset.name.endswith(".c")]
 firmware_sources += [
     node for node in Glob("#/lib/u8g2/*.c") if node.name != "u8g2_glue.c"
 ]
@@ -122,11 +198,15 @@ number_input_env = format_env.Clone()
 number_input_env.Append(CPPDEFINES=["HOST_ADAPT_FURI_STRING_PRINTF_INT32"])
 number_scene_env = format_env.Clone()
 number_scene_env.Append(CPPDEFINES=["HOST_ADAPT_SNPRINTF_INT32"])
+notes_env = firmware_env.Clone()
+notes_env.Append(CFLAGS=["-include", "math.h"])
 
 def source_env(source):
     name = os.path.basename(str(source))
     if name == "number_input.c":
         return number_input_env
+    if name == "notification_messages_notes.c":
+        return notes_env
     if name in (
         "example_number_input_scene_input_number.c",
         "example_number_input_scene_show_number.c",
@@ -140,7 +220,7 @@ firmware_objects = [
     )
     for source in firmware_sources
 ]
-Depends(firmware_objects, assets)
+Depends(firmware_objects, assets + desktop_assets)
 
 if "host_gui" in BUILD_TARGETS:
     imgui_dir = ARGUMENTS.get("IMGUI_DIR") or os.environ.get("IMGUI_DIR")
@@ -194,7 +274,23 @@ runtime_test = env.Program(
     "#/build/host/gui/runtime_test",
     [
         firmware_env.Object("#/build/host/gui/obj/runtime_test.o", "runtime_test.c"),
-        *firmware_objects[:6],
+        *[
+            obj
+            for source, obj in zip(firmware_sources, firmware_objects)
+            if os.path.basename(str(source))
+            in {
+                "furi_compat.c",
+                "sync.c",
+                "queue_event.c",
+                "thread.c",
+                "services.c",
+                "timer.c",
+                "semaphore.c",
+                "desktop_services.c",
+                "hal.c",
+                "crypto_verify_simulation.c",
+            }
+        ],
     ],
 )
 integration_test = env.Program(

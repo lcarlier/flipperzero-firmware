@@ -13,6 +13,7 @@ typedef enum {
     HostApplicationMenu,
     HostApplicationViewDispatcher,
     HostApplicationNumberInput,
+    HostApplicationDesktop,
 } HostApplication;
 typedef enum {
     HostKeyUp,

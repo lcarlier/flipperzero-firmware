@@ -1,4 +1,4 @@
-#include "host_backend.h"
+#include "host_backend_i.h"
 
 #include <applications.h>
 #include <gui/canvas_i.h>
@@ -6,6 +6,11 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <errno.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <sys/socket.h>
+#include <time.h>
 
 static bool wait_for_frame(HostGui* host, uint8_t* frame, const uint8_t* previous) {
     for(unsigned i = 0; i < 500; ++i) {
@@ -279,6 +284,135 @@ static bool exercise_menu_shutdown(void) {
     return ok;
 }
 
+static uint64_t milliseconds(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static bool stop_and_check_child(HostGui* host, bool success) {
+    pid_t child = host_gui_child_pid(host);
+    uint64_t start = milliseconds();
+    int32_t result = host_gui_stop(host);
+    bool ok = (result == 0) == success && milliseconds() - start < 3000;
+    int status;
+    errno = 0;
+    ok = waitpid(child, &status, WNOHANG) == -1 && errno == ECHILD && ok;
+    if(!ok) fprintf(stderr, "Host child shutdown failed result, deadline or reaping check\n");
+    return ok;
+}
+
+static bool wait_for_desktop(HostGui* host, uint8_t* frame) {
+    for(unsigned i = 0; i < 500; ++i) {
+        if(host_gui_desktop_active(host) && host_gui_copy_frame(host, frame, 1024)) return true;
+        if(host_gui_application_finished(host)) break;
+        usleep(10000);
+    }
+    fprintf(stderr, "Desktop did not become the active GUI layer\n");
+    return false;
+}
+
+static bool wait_for_desktop_animation(HostGui* host, uint8_t* previous) {
+    uint8_t frame[1024];
+    for(unsigned i = 0; i < 500; ++i) {
+        if(host_gui_desktop_active(host)) {
+            host_gui_copy_frame(host, frame, sizeof(frame));
+            if(!same_region(frame, previous, 0, 14, 128, 64)) {
+                memcpy(previous, frame, sizeof(frame));
+                return true;
+            }
+        }
+        if(host_gui_application_finished(host)) break;
+        usleep(10000);
+    }
+    fprintf(stderr, "Desktop dolphin region did not animate\n");
+    return false;
+}
+
+static bool exercise_desktop(void) {
+    HostGui* host = host_gui_start(HostApplicationDesktop);
+    uint8_t initial[1024];
+    bool ok = wait_for_desktop(host, initial) && wait_for_desktop_animation(host, initial) &&
+              wait_for_desktop_animation(host, initial);
+    const char* first = FLIPPER_EXTERNAL_APPS_COUNT ? FLIPPER_EXTERNAL_APPS[0].name :
+                        FLIPPER_APPS_COUNT ? FLIPPER_APPS[0].name : "Settings";
+    for(unsigned i = 0; i < 2 && ok; ++i) {
+        press(host, HostKeyOk);
+        ok = wait_for_menu_text(host, MenuExpectedPrimary, first);
+        if(ok && (FLIPPER_EXTERNAL_APPS_COUNT || FLIPPER_APPS_COUNT)) {
+            press(host, HostKeyOk);
+            ok = wait_for_menu_text(host, MenuExpectedUnavailable, "Unavailable");
+            if(ok) {
+                press(host, HostKeyBack);
+                ok = wait_for_menu_text(host, MenuExpectedPrimary, first);
+            }
+        }
+        if(ok) {
+            press(host, HostKeyBack);
+            ok = wait_for_desktop(host, initial) && !host_gui_application_finished(host);
+        }
+    }
+    if(ok) {
+        host_gui_key(host, HostKeyOk, true, 0);
+        host_gui_release_keys(host);
+    }
+    ok = stop_and_check_child(host, true) && ok;
+    if(!ok) fprintf(stderr, "Desktop animation, menu navigation or shutdown failed\n");
+    return ok;
+}
+
+static bool exercise_desktop_menu_shutdown(bool modal) {
+    HostGui* host = host_gui_start(HostApplicationDesktop);
+    uint8_t frame[1024];
+    bool ok = wait_for_desktop(host, frame);
+    if(ok) {
+        press(host, HostKeyOk);
+        const char* first = FLIPPER_EXTERNAL_APPS_COUNT ? FLIPPER_EXTERNAL_APPS[0].name :
+                            FLIPPER_APPS_COUNT ? FLIPPER_APPS[0].name : "Settings";
+        ok = wait_for_menu_text(host, MenuExpectedPrimary, first);
+    }
+    if(!modal) {
+        if(ok) host_gui_key(host, HostKeyOk, true, 0);
+        return stop_and_check_child(host, true) && ok;
+    }
+    if(ok && !FLIPPER_EXTERNAL_APPS_COUNT && !FLIPPER_APPS_COUNT) {
+        press(host, HostKeyUp);
+        ok = wait_for_menu_text(host, MenuExpectedPrimary, "Apps");
+    }
+    if(ok) {
+        press(host, HostKeyOk);
+        ok = wait_for_menu_text(host, MenuExpectedUnavailable, "Unavailable");
+        host_gui_key(host, HostKeyOk, true, 0);
+    }
+    return stop_and_check_child(host, true) && ok;
+}
+
+static bool exercise_child_failure(bool hung) {
+    HostGui* host = host_gui_start(HostApplicationDesktop);
+    uint8_t frame[1024];
+    bool ok = wait_for_desktop(host, frame);
+    if(kill(host_gui_child_pid(host), hung ? SIGSTOP : SIGKILL) != 0) {
+        perror("Test child signal");
+        ok = false;
+    }
+    if(!hung) {
+        for(unsigned i = 0; i < 100 && !host_gui_application_finished(host); ++i) usleep(10000);
+        ok = host_gui_application_finished(host) && ok;
+    }
+    return stop_and_check_child(host, false) && ok;
+}
+
+static bool exercise_child_disconnect(void) {
+    HostGui* host = host_gui_start(HostApplicationDesktop);
+    uint8_t frame[1024];
+    bool ok = wait_for_desktop(host, frame);
+    if(shutdown(host_gui_child_socket(host), SHUT_RDWR) != 0) {
+        perror("Test backend disconnect");
+        ok = false;
+    }
+    return stop_and_check_child(host, false) && ok;
+}
+
 int main(void) {
     for(unsigned i = 0; i < 2; ++i) {
         if(!exercise_menu() || !exercise_application(HostApplicationViewDispatcher) ||
@@ -287,6 +421,10 @@ int main(void) {
         }
     }
     if(!exercise_number_values() || !exercise_menu_shutdown()) return 1;
+    if(!exercise_desktop() || !exercise_desktop() || !exercise_desktop_menu_shutdown(false) ||
+       !exercise_desktop_menu_shutdown(true) ||
+       !exercise_child_failure(false) || !exercise_child_failure(true)) return 1;
+    if(!exercise_child_disconnect()) return 1;
     HostGui* host = host_gui_start(HostApplicationViewDispatcher);
     host_gui_key(host, HostKeyOk, true, 0);
     return host_gui_stop(host) == 0 ? 0 : 1;

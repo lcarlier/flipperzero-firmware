@@ -26,13 +26,15 @@ static bool map_key(SDL_Keycode key, HostKey* result) {
 
 int main(int argc, char** argv) {
     bool smoke = false;
-    HostApplication application = HostApplicationMenu;
+    HostApplication application = HostApplicationDesktop;
     for(int i = 1; i < argc; ++i) {
         if(std::strcmp(argv[i], "--smoke") == 0) {
             smoke = true;
         } else if(std::strcmp(argv[i], "--app") == 0 && i + 1 < argc) {
             const char* name = argv[++i];
-            if(std::strcmp(name, "menu") == 0) {
+            if(std::strcmp(name, "desktop") == 0) {
+                application = HostApplicationDesktop;
+            } else if(std::strcmp(name, "menu") == 0) {
                 application = HostApplicationMenu;
             } else if(std::strcmp(name, "view-dispatcher") == 0) {
                 application = HostApplicationViewDispatcher;
@@ -43,12 +45,18 @@ int main(int argc, char** argv) {
                 return 1;
             }
         } else {
-            std::fprintf(stderr, "Usage: %s [--app menu|view-dispatcher|number-input] [--smoke]\n", argv[0]);
+            std::fprintf(stderr, "Usage: %s [--app desktop|menu|view-dispatcher|number-input] [--smoke]\n", argv[0]);
             return 1;
         }
     }
+    HostGui* host = host_gui_start(application);
+    if(host_gui_application_finished(host)) {
+        host_gui_stop(host);
+        return 1;
+    }
     if(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
         std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+        host_gui_stop(host);
         return 1;
     }
 
@@ -65,6 +73,7 @@ int main(int argc, char** argv) {
     if(!window) {
         std::fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError());
         SDL_Quit();
+        host_gui_stop(host);
         return 1;
     }
     SDL_GLContext context = SDL_GL_CreateContext(window);
@@ -72,6 +81,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "SDL_GL_CreateContext: %s\n", SDL_GetError());
         SDL_DestroyWindow(window);
         SDL_Quit();
+        host_gui_stop(host);
         return 1;
     }
     SDL_GL_SetSwapInterval(1);
@@ -85,6 +95,7 @@ int main(int argc, char** argv) {
         SDL_GL_DeleteContext(context);
         SDL_DestroyWindow(window);
         SDL_Quit();
+        host_gui_stop(host);
         return 1;
     }
     if(!ImGui_ImplOpenGL3_Init("#version 150")) {
@@ -94,6 +105,7 @@ int main(int argc, char** argv) {
         SDL_GL_DeleteContext(context);
         SDL_DestroyWindow(window);
         SDL_Quit();
+        host_gui_stop(host);
         return 1;
     }
 
@@ -102,7 +114,6 @@ int main(int argc, char** argv) {
     glBindTexture(GL_TEXTURE_2D, texture);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    HostGui* host = host_gui_start(application);
     host_gui::Framebuffer framebuffer{};
     std::array<HostKey, SDL_NUM_SCANCODES> held_keys;
     held_keys.fill(HostKeyCount);
