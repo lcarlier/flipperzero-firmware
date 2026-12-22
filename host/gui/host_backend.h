@@ -10,6 +10,7 @@ extern "C" {
 
 typedef struct HostGui HostGui;
 typedef enum {
+    HostApplicationMenu,
     HostApplicationViewDispatcher,
     HostApplicationNumberInput,
 } HostApplication;

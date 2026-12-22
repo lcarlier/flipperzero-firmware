@@ -26,13 +26,15 @@ static bool map_key(SDL_Keycode key, HostKey* result) {
 
 int main(int argc, char** argv) {
     bool smoke = false;
-    HostApplication application = HostApplicationViewDispatcher;
+    HostApplication application = HostApplicationMenu;
     for(int i = 1; i < argc; ++i) {
         if(std::strcmp(argv[i], "--smoke") == 0) {
             smoke = true;
         } else if(std::strcmp(argv[i], "--app") == 0 && i + 1 < argc) {
             const char* name = argv[++i];
-            if(std::strcmp(name, "view-dispatcher") == 0) {
+            if(std::strcmp(name, "menu") == 0) {
+                application = HostApplicationMenu;
+            } else if(std::strcmp(name, "view-dispatcher") == 0) {
                 application = HostApplicationViewDispatcher;
             } else if(std::strcmp(name, "number-input") == 0) {
                 application = HostApplicationNumberInput;
@@ -41,7 +43,7 @@ int main(int argc, char** argv) {
                 return 1;
             }
         } else {
-            std::fprintf(stderr, "Usage: %s [--app view-dispatcher|number-input] [--smoke]\n", argv[0]);
+            std::fprintf(stderr, "Usage: %s [--app menu|view-dispatcher|number-input] [--smoke]\n", argv[0]);
             return 1;
         }
     }

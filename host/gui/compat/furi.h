@@ -31,6 +31,8 @@ typedef enum {
     FuriTimerTypePeriodic,
 } FuriTimerType;
 typedef void* FuriThreadId;
+typedef struct FuriThread FuriThread;
+typedef int32_t (*FuriThreadCallback)(void* context);
 typedef struct FuriPubSub FuriPubSub;
 typedef struct FuriPubSubSubscription FuriPubSubSubscription;
 typedef void (*FuriPubSubCallback)(const void* message, void* context);
@@ -77,6 +79,11 @@ void furi_event_loop_subscribe_message_queue(
     void* context);
 void furi_event_loop_unsubscribe(FuriEventLoop* loop, FuriEventLoopObject* object);
 FuriThreadId furi_thread_get_current_id(void);
+FuriThread* furi_thread_alloc_ex(
+    const char* name, size_t stack_size, FuriThreadCallback callback, void* context);
+void furi_thread_start(FuriThread* thread);
+void furi_thread_join(FuriThread* thread);
+void furi_thread_free(FuriThread* thread);
 uint32_t furi_thread_flags_set(FuriThreadId thread_id, uint32_t flags);
 uint32_t furi_thread_flags_clear(uint32_t flags);
 uint32_t furi_thread_flags_wait(uint32_t flags, uint32_t options, uint32_t timeout);

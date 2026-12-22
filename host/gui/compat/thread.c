@@ -7,6 +7,47 @@ typedef struct {
     uint32_t flags;
 } HostThread;
 
+struct FuriThread {
+    pthread_t thread;
+    FuriThreadCallback callback;
+    void* context;
+    bool started;
+};
+
+static void* run_thread(void* context) {
+    FuriThread* thread = context;
+    thread->callback(thread->context);
+    return NULL;
+}
+
+FuriThread* furi_thread_alloc_ex(
+    const char* name, size_t stack_size, FuriThreadCallback callback, void* context) {
+    (void)name;
+    (void)stack_size;
+    furi_check(callback);
+    FuriThread* thread = malloc(sizeof(*thread));
+    thread->callback = callback;
+    thread->context = context;
+    return thread;
+}
+
+void furi_thread_start(FuriThread* thread) {
+    furi_check(thread && !thread->started);
+    furi_check(pthread_create(&thread->thread, NULL, run_thread, thread) == 0);
+    thread->started = true;
+}
+
+void furi_thread_join(FuriThread* thread) {
+    furi_check(thread && thread->started);
+    furi_check(pthread_join(thread->thread, NULL) == 0);
+    thread->started = false;
+}
+
+void furi_thread_free(FuriThread* thread) {
+    furi_check(thread && !thread->started);
+    free(thread);
+}
+
 static pthread_once_t thread_key_once = PTHREAD_ONCE_INIT;
 static pthread_key_t thread_key;
 

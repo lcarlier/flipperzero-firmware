@@ -34,9 +34,6 @@ coreenv = SConscript(
 )
 SConscript("site_scons/cc.scons", exports={"ENV": coreenv})
 
-if any(target in ("host_gui", "host_gui_test") for target in BUILD_TARGETS):
-    SConscript("host/gui/SConscript", exports={"coreenv": coreenv})
-
 # Create a separate "dist" environment and add construction envs to it
 distenv = coreenv.Clone(
     tools=[
@@ -57,6 +54,9 @@ firmware_env = distenv.AddFwProject(
     fw_type="firmware",
     fw_env_key="FW_ENV",
 )
+
+if any(target in ("host_gui", "host_gui_test") for target in BUILD_TARGETS):
+    SConscript("host/gui/SConscript", exports={"coreenv": coreenv, "fwenv": firmware_env})
 
 # If enabled, initialize updater-related targets
 if GetOption("fullenv") or any(

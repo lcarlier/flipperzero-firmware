@@ -3,6 +3,8 @@
 #include <furi.h>
 #include <gui/gui_i.h>
 #include <input/input.h>
+#include <loader/loader.h>
+#include <loader/loader_menu.h>
 #include <pthread.h>
 
 int32_t gui_srv(void* context);
@@ -10,6 +12,8 @@ int32_t example_view_dispatcher_app(void* context);
 int32_t example_number_input(void* context);
 void host_event_loop_reset_shutdown(void);
 void host_event_loop_request_shutdown(void);
+void host_loader_init(void);
+void host_loader_deinit(void);
 
 typedef struct {
     bool pressed;
@@ -42,9 +46,15 @@ static void* run_gui(void* context) {
 
 static void* run_application(void* context) {
     HostGui* host = context;
-    int32_t result = host->application == HostApplicationViewDispatcher ?
-                         example_view_dispatcher_app(NULL) :
-                         example_number_input(NULL);
+    int32_t result = 0;
+    if(host->application == HostApplicationMenu) {
+        LoaderMenu* menu = loader_menu_alloc(NULL, NULL);
+        loader_menu_free(menu);
+    } else if(host->application == HostApplicationViewDispatcher) {
+        result = example_view_dispatcher_app(NULL);
+    } else {
+        result = example_number_input(NULL);
+    }
     if(result != 0) fprintf(stderr, "Host application exited with status %ld\n", (long)result);
     furi_check(pthread_mutex_lock(&host->mutex) == 0);
     host->app_result = result;
@@ -73,7 +83,8 @@ static void capture_frame(
 }
 
 HostGui* host_gui_start(HostApplication application) {
-    furi_check(application == HostApplicationViewDispatcher ||
+    furi_check(application == HostApplicationMenu ||
+               application == HostApplicationViewDispatcher ||
                application == HostApplicationNumberInput);
     HostGui* host = malloc(sizeof(*host));
     host->application = application;
@@ -81,6 +92,7 @@ HostGui* host_gui_start(HostApplication application) {
     host_event_loop_reset_shutdown();
     host->input = furi_pubsub_alloc();
     furi_record_create(RECORD_INPUT_EVENTS, host->input);
+    if(application == HostApplicationMenu) host_loader_init();
     furi_check(pthread_create(&host->gui_thread, NULL, run_gui, host) == 0);
     host->gui = furi_record_open(RECORD_GUI);
     gui_add_framebuffer_callback(host->gui, capture_frame, host);
@@ -170,6 +182,7 @@ int32_t host_gui_stop(HostGui* host) {
     host_gui_release_keys(host);
     host_event_loop_request_shutdown();
     furi_check(pthread_join(host->app_thread, NULL) == 0);
+    if(host->application == HostApplicationMenu) host_loader_deinit();
     int32_t result = host->app_result;
     gui_remove_framebuffer_callback(host->gui, capture_frame, host);
     FuriThreadId gui_thread_id = host->gui->thread_id;

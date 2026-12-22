@@ -1,9 +1,11 @@
 import os
 import re
+import json
 
+from fbt.appmanifest import FlipperAppType
 from SCons.Errors import UserError
 
-Import("coreenv")
+Import("coreenv", "fwenv")
 
 env = Environment(
     ENV=os.environ,
@@ -20,6 +22,33 @@ if sanitizer:
 
 assetsenv = coreenv.Clone(tools=["fbt_assets"])
 assets = assetsenv.CompileIcons(Dir("#/build/host/gui/assets"), Dir("#/assets/icons"))
+
+def menu_registry(buildset):
+    lines = ['#include <applications.h>', '#include <assets_icons.h>']
+    for app_type, name, typename in (
+        (FlipperAppType.MENUEXTERNAL, "FLIPPER_EXTERNAL_APPS", "FlipperExternalApplication"),
+        (FlipperAppType.APP, "FLIPPER_APPS", "FlipperInternalApplication"),
+        (FlipperAppType.SETTINGS, "FLIPPER_SETTINGS_APPS", "FlipperInternalApplication"),
+    ):
+        apps = buildset.get_apps_of_type(app_type)
+        lines.append(f"const {typename} {name}[] = {{")
+        for app in apps:
+            icon = f"&{app.icon}" if app.icon else "NULL"
+            lines.append(f"    {{.name = {json.dumps(app.name)}, .icon = {icon}}},")
+        lines.append("};")
+        lines.append(f"const size_t {name}_COUNT = {len(apps)};")
+    return "\n".join(lines) + "\n"
+
+registry_text = menu_registry(fwenv["APPBUILD"])
+def write_registry(target, source, env):
+    with open(str(target[0]), "w", encoding="utf-8") as output:
+        output.write(source[0].get_text_contents())
+
+registry = env.Command(
+    "#/build/host/gui/menu_registry.c",
+    Value(registry_text),
+    write_registry,
+)
 
 firmware_env = env.Clone(
     CFLAGS=[
@@ -52,6 +81,7 @@ firmware_sources = [
     "#/host/gui/compat/timer.c",
     "#/host/gui/compat/input.c",
     "#/host/gui/host_backend.c",
+    "#/host/gui/host_loader.c",
     "#/host/gui/compat/u8g2_host.c",
     "#/host/gui/canvas_demo.c",
     "#/applications/services/gui/canvas.c",
@@ -65,6 +95,8 @@ firmware_sources = [
     "#/applications/services/gui/elements.c",
     "#/applications/services/gui/modules/widget.c",
     "#/applications/services/gui/modules/submenu.c",
+    "#/applications/services/gui/modules/menu.c",
+    "#/applications/services/loader/loader_menu.c",
     "#/applications/services/gui/modules/number_input.c",
     "#/applications/services/gui/modules/text_input.c",
     "#/applications/services/gui/modules/dialog_ex.c",
@@ -76,6 +108,7 @@ firmware_sources = [
     "#/lib/heatshrink/heatshrink_decoder.c",
     "#/lib/heatshrink/heatshrink_encoder.c",
 ]
+firmware_sources += registry
 firmware_sources += list(Glob("#/applications/services/gui/modules/widget_elements/*.c"))
 firmware_sources += list(Glob("#/applications/examples/example_number_input/scenes/*.c"))
 firmware_sources += [asset for asset in assets if asset.name.endswith(".c")]
