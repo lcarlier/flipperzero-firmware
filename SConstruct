@@ -34,6 +34,9 @@ coreenv = SConscript(
 )
 SConscript("site_scons/cc.scons", exports={"ENV": coreenv})
 
+if any(target in ("host_gui", "host_gui_test") for target in BUILD_TARGETS):
+    SConscript("host/gui/SConscript", exports={"coreenv": coreenv})
+
 # Create a separate "dist" environment and add construction envs to it
 distenv = coreenv.Clone(
     tools=[

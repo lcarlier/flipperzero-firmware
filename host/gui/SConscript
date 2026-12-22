@@ -1,0 +1,205 @@
+import os
+import re
+
+from SCons.Errors import UserError
+
+Import("coreenv")
+
+env = Environment(
+    ENV=os.environ,
+    CXXFLAGS=["-std=c++20", "-Wall", "-Wextra", "-Werror", "-g"],
+)
+env.Append(LINKFLAGS=["-pthread", "-Wl,--gc-sections"])
+env.Append(LIBS=["m"])
+sanitizer = ARGUMENTS.get("HOST_SANITIZER")
+if sanitizer:
+    if sanitizer not in ("address", "thread"):
+        raise UserError("HOST_SANITIZER must be address or thread")
+    env.Append(CCFLAGS=["-fsanitize=" + sanitizer, "-fno-omit-frame-pointer"])
+    env.Append(LINKFLAGS=["-fsanitize=" + sanitizer])
+
+assetsenv = coreenv.Clone(tools=["fbt_assets"])
+assets = assetsenv.CompileIcons(Dir("#/build/host/gui/assets"), Dir("#/assets/icons"))
+
+firmware_env = env.Clone(
+    CFLAGS=[
+        "-std=gnu2x",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-g",
+        "-pthread",
+        "-include",
+        "host/gui/compat/attributes.h",
+    ],
+    CPPDEFINES=["NDEBUG", "FURI_HOST"],
+    CPPPATH=[
+        "#/host/gui/compat",
+        "#/applications/services",
+        "#/furi",
+        "#/lib",
+        "#/lib/mlib",
+        "#/lib/u8g2",
+        "#/build/host/gui/assets",
+        "#",
+    ],
+)
+firmware_sources = [
+    "#/host/gui/compat/furi_compat.c",
+    "#/host/gui/compat/sync.c",
+    "#/host/gui/compat/queue_event.c",
+    "#/host/gui/compat/thread.c",
+    "#/host/gui/compat/services.c",
+    "#/host/gui/compat/timer.c",
+    "#/host/gui/compat/input.c",
+    "#/host/gui/host_backend.c",
+    "#/host/gui/compat/u8g2_host.c",
+    "#/host/gui/canvas_demo.c",
+    "#/applications/services/gui/canvas.c",
+    "#/applications/services/gui/icon.c",
+    "#/applications/services/gui/icon_animation.c",
+    "#/applications/services/gui/gui.c",
+    "#/applications/services/gui/view_port.c",
+    "#/applications/services/gui/view.c",
+    "#/applications/services/gui/view_dispatcher.c",
+    "#/applications/services/gui/scene_manager.c",
+    "#/applications/services/gui/elements.c",
+    "#/applications/services/gui/modules/widget.c",
+    "#/applications/services/gui/modules/submenu.c",
+    "#/applications/services/gui/modules/number_input.c",
+    "#/applications/services/gui/modules/text_input.c",
+    "#/applications/services/gui/modules/dialog_ex.c",
+    "#/applications/examples/example_view_dispatcher/example_view_dispatcher.c",
+    "#/applications/examples/example_number_input/example_number_input.c",
+    "#/furi/core/string.c",
+    "#/lib/toolbox/strint.c",
+    "#/lib/toolbox/compress.c",
+    "#/lib/heatshrink/heatshrink_decoder.c",
+    "#/lib/heatshrink/heatshrink_encoder.c",
+]
+firmware_sources += list(Glob("#/applications/services/gui/modules/widget_elements/*.c"))
+firmware_sources += list(Glob("#/applications/examples/example_number_input/scenes/*.c"))
+firmware_sources += [asset for asset in assets if asset.name.endswith(".c")]
+firmware_sources += [
+    node for node in Glob("#/lib/u8g2/*.c") if node.name != "u8g2_glue.c"
+]
+
+format_env = firmware_env.Clone()
+format_env.Append(CFLAGS=["-Werror=format", "-include", "host/gui/compat/format32.h"])
+number_input_env = format_env.Clone()
+number_input_env.Append(CPPDEFINES=["HOST_ADAPT_FURI_STRING_PRINTF_INT32"])
+number_scene_env = format_env.Clone()
+number_scene_env.Append(CPPDEFINES=["HOST_ADAPT_SNPRINTF_INT32"])
+
+def source_env(source):
+    name = os.path.basename(str(source))
+    if name == "number_input.c":
+        return number_input_env
+    if name in (
+        "example_number_input_scene_input_number.c",
+        "example_number_input_scene_show_number.c",
+    ):
+        return number_scene_env
+    return firmware_env
+
+firmware_objects = [
+    source_env(source).Object(
+        "#/build/host/gui/firmware/" + os.path.basename(str(source)) + ".o", source
+    )
+    for source in firmware_sources
+]
+Depends(firmware_objects, assets)
+
+if "host_gui" in BUILD_TARGETS:
+    imgui_dir = ARGUMENTS.get("IMGUI_DIR") or os.environ.get("IMGUI_DIR")
+    if not imgui_dir:
+        imgui_dir = Dir("#/lib/imgui").abspath
+        if not os.path.isfile(os.path.join(imgui_dir, "imgui.cpp")):
+            raise UserError(
+                "Dear ImGui submodule is not initialized; run "
+                "'git submodule update --init lib/imgui' from the repository root "
+                "or set IMGUI_DIR to a Dear ImGui v1.91.9b source directory"
+            )
+    imgui_dir = os.path.abspath(imgui_dir)
+    if not os.path.isfile(os.path.join(imgui_dir, "imgui.cpp")):
+        raise UserError("IMGUI_DIR does not contain imgui.cpp: " + imgui_dir)
+    imgui_header = os.path.join(imgui_dir, "imgui.h")
+    if not os.path.isfile(imgui_header):
+        raise UserError("IMGUI_DIR does not contain imgui.h: " + imgui_dir)
+    with open(imgui_header, encoding="utf-8") as header:
+        if not re.search(r'^#define\s+IMGUI_VERSION\s+"1\.91\.9b"\s*$', header.read(), re.M):
+            raise UserError("IMGUI_DIR must contain Dear ImGui v1.91.9b")
+
+    gui_env = env.Clone(CPPPATH=[imgui_dir, os.path.join(imgui_dir, "backends")])
+    gui_env.ParseConfig("pkg-config --cflags --libs sdl2 gl")
+    sources = [
+        "main.cpp",
+        os.path.join(imgui_dir, "imgui.cpp"),
+        os.path.join(imgui_dir, "imgui_draw.cpp"),
+        os.path.join(imgui_dir, "imgui_tables.cpp"),
+        os.path.join(imgui_dir, "imgui_widgets.cpp"),
+        os.path.join(imgui_dir, "backends", "imgui_impl_sdl2.cpp"),
+        os.path.join(imgui_dir, "backends", "imgui_impl_opengl3.cpp"),
+    ]
+    objects = [
+        gui_env.Object("#/build/host/gui/obj/" + os.path.basename(source) + ".o", source)
+        for source in sources
+    ]
+    program = gui_env.Program("#/build/host/gui/flipper_gui", objects + firmware_objects)
+    env.Alias("host_gui", program)
+
+framebuffer_test = env.Program(
+    "#/build/host/gui/framebuffer_test",
+    [env.Object("#/build/host/gui/obj/framebuffer_test.o", "framebuffer_test.cpp")]
+    + firmware_objects,
+)
+canvas_test = env.Program(
+    "#/build/host/gui/canvas_test",
+    [firmware_env.Object("#/build/host/gui/obj/canvas_test.o", "canvas_test.c")]
+    + firmware_objects,
+)
+runtime_test = env.Program(
+    "#/build/host/gui/runtime_test",
+    [
+        firmware_env.Object("#/build/host/gui/obj/runtime_test.o", "runtime_test.c"),
+        *firmware_objects[:6],
+    ],
+)
+integration_test = env.Program(
+    "#/build/host/gui/integration_test",
+    [firmware_env.Object("#/build/host/gui/obj/integration_test.o", "integration_test.c")]
+    + firmware_objects,
+)
+format_test_env = format_env.Clone()
+format_test_env.Append(
+    CPPDEFINES=["HOST_ADAPT_SNPRINTF_INT32", "HOST_ADAPT_FURI_STRING_PRINTF_INT32"]
+)
+format_test = env.Program(
+    "#/build/host/gui/format_test",
+    [format_test_env.Object("#/build/host/gui/obj/format_test.o", "format_test.c")]
+    + firmware_objects,
+)
+input_test = env.Program(
+    "#/build/host/gui/input_test",
+    [firmware_env.Object("#/build/host/gui/obj/input_test.o", "input_test.c")]
+    + firmware_objects,
+)
+text_input_test = env.Program(
+    "#/build/host/gui/text_input_test",
+    [firmware_env.Object("#/build/host/gui/obj/text_input_test.o", "text_input_test.c")]
+    + firmware_objects,
+)
+gui_test = env.Program(
+    "#/build/host/gui/gui_test",
+    [firmware_env.Object("#/build/host/gui/obj/gui_test.o", "gui_test.c")] + firmware_objects,
+)
+view_test = env.Program(
+    "#/build/host/gui/view_test",
+    [firmware_env.Object("#/build/host/gui/obj/view_test.o", "view_test.c")] + firmware_objects,
+)
+env.Alias(
+    "host_gui_test",
+    [
+        framebuffer_test, canvas_test, runtime_test, integration_test, format_test, input_test,
+        text_input_test, gui_test, view_test,
+    ],
+)

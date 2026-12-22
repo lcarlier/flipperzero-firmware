@@ -542,7 +542,12 @@ Gui* gui_alloc(void) {
     gui->input_queue = furi_message_queue_alloc(8, sizeof(InputEvent));
     gui->input_events = furi_record_open(RECORD_INPUT_EVENTS);
 
+#ifdef FURI_HOST
+    gui->input_subscription =
+        furi_pubsub_subscribe(gui->input_events, gui_input_events_callback, gui);
+#else
     furi_pubsub_subscribe(gui->input_events, gui_input_events_callback, gui);
+#endif
 
     return gui;
 }
@@ -556,6 +561,9 @@ int32_t gui_srv(void* p) {
     while(1) {
         uint32_t flags =
             furi_thread_flags_wait(GUI_THREAD_FLAG_ALL, FuriFlagWaitAny, FuriWaitForever);
+#ifdef FURI_HOST
+        if(flags & GUI_THREAD_FLAG_STOP) break;
+#endif
         // Process and dispatch input
         if(flags & GUI_THREAD_FLAG_INPUT) {
             // Process till queue become empty
@@ -572,5 +580,18 @@ int32_t gui_srv(void* p) {
         }
     }
 
+#ifdef FURI_HOST
+    furi_pubsub_unsubscribe(gui->input_events, gui->input_subscription);
+    furi_record_close(RECORD_INPUT_EVENTS);
+    furi_check(furi_record_destroy(RECORD_GUI));
+    for(size_t i = 0; i < GuiLayerMAX; ++i) {
+        furi_check(ViewPortArray_empty_p(gui->layers[i]));
+        ViewPortArray_clear(gui->layers[i]);
+    }
+    furi_message_queue_free(gui->input_queue);
+    canvas_free(gui->canvas);
+    furi_mutex_free(gui->mutex);
+    free(gui);
+#endif
     return 0;
 }

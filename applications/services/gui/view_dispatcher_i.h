@@ -5,6 +5,10 @@
 
 #pragma once
 
+#ifdef FURI_HOST
+#include <stdatomic.h>
+#endif
+
 #include <m-dict.h>
 
 #include "view_dispatcher.h"
@@ -23,7 +27,11 @@ struct ViewDispatcher {
     ViewPort* view_port;
     ViewDict_t views;
 
+#ifdef FURI_HOST
+    _Atomic(View*) current_view;
+#else
     View* current_view;
+#endif
 
     View* ongoing_input_view;
     uint8_t ongoing_input;

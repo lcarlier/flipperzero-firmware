@@ -39,7 +39,12 @@
 
 #define GUI_THREAD_FLAG_DRAW  (1 << 0)
 #define GUI_THREAD_FLAG_INPUT (1 << 1)
+#ifdef FURI_HOST
+#define GUI_THREAD_FLAG_STOP (1 << 2)
+#define GUI_THREAD_FLAG_ALL (GUI_THREAD_FLAG_DRAW | GUI_THREAD_FLAG_INPUT | GUI_THREAD_FLAG_STOP)
+#else
 #define GUI_THREAD_FLAG_ALL   (GUI_THREAD_FLAG_DRAW | GUI_THREAD_FLAG_INPUT)
+#endif
 
 ARRAY_DEF(ViewPortArray, ViewPort*, M_PTR_OPLIST);
 
@@ -58,6 +63,9 @@ struct Gui {
     // Input
     FuriMessageQueue* input_queue;
     FuriPubSub* input_events;
+#ifdef FURI_HOST
+    FuriPubSubSubscription* input_subscription;
+#endif
     uint8_t ongoing_input;
     ViewPort* ongoing_input_view_port;
 };

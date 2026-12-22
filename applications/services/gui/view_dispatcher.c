@@ -12,6 +12,9 @@ ViewDispatcher* view_dispatcher_alloc(void) {
 
 ViewDispatcher* view_dispatcher_alloc_ex(FuriEventLoop* loop) {
     ViewDispatcher* view_dispatcher = malloc(sizeof(ViewDispatcher));
+#ifdef FURI_HOST
+    atomic_init(&view_dispatcher->current_view, NULL);
+#endif
 
     view_dispatcher->view_port = view_port_alloc();
     view_port_draw_callback_set(
@@ -242,8 +245,9 @@ void view_dispatcher_attach_to_gui(
 
 void view_dispatcher_draw_callback(Canvas* canvas, void* context) {
     ViewDispatcher* view_dispatcher = context;
-    if(view_dispatcher->current_view) {
-        view_draw(view_dispatcher->current_view, canvas);
+    View* current_view = view_dispatcher->current_view;
+    if(current_view) {
+        view_draw(current_view, canvas);
     }
 }
 
